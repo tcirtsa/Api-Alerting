@@ -1,0 +1,230 @@
+name: build
+
+permissions:
+  contents: write
+
+on:
+  push:
+    branches: [ "main", "master" ]
+    tags:
+      - "v*"
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          # NOTE: Do not use setup-node cache:pnpm here. It requires pnpm to be
+          # available during this step, otherwise the action errors out.
+
+      - name: Enable pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.26.2 --activate
+
+      - name: Show tool versions
+        run: |
+          node --version
+          pnpm --version
+
+      - name: Install frontend deps
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Build frontend (static export)
+        working-directory: frontend
+        run: pnpm build
+
+      - name: Build backend JAR (embed frontend via -Pdist)
+        run: mvn -f backend/pom.xml -Pdist -DskipTests clean package
+
+      - name: Package self-contained bundles (JRE included)
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          JAR=$(ls -1 backend/target/*.jar | grep -Ev '(original|sources|javadoc)' | head -n 1)
+          if [[ -z "${JAR}" ]]; then
+            echo "ERROR: jar not found" >&2
+            exit 1
+          fi
+
+          mkdir -p artifacts
+
+          # Download Temurin JRE 21 from Adoptium API.
+          # Ref: https://api.adoptium.net/q/swagger-ui/
+          fetch_jre() {
+            local os="$1"; local arch="$2"; local ext="$3"; local out="$4"
+            local url="https://api.adoptium.net/v3/binary/latest/21/ga/${os}/${arch}/jre/hotspot/normal/eclipse"
+            echo "Downloading JRE: ${os}/${arch} -> ${out}" 
+            curl -L --retry 3 --fail "${url}" -o "${out}"
+          }
+
+          # Create a bundle folder with a consistent layout:
+          # - api-alerting.jar
+          # - jre/ (Temurin JRE)
+          # - run.*
+          make_bundle_dir() {
+            local dir="$1"
+            rm -rf "${dir}"
+            mkdir -p "${dir}"
+            cp "${JAR}" "${dir}/api-alerting.jar"
+            cp README.md "${dir}/README.md"
+          }
+
+          # run.sh uses bundled JRE first
+          write_run_sh() {
+            local dir="$1"
+            cat > "${dir}/run.sh" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+          PORT="${SERVER_PORT:-${PORT:-8080}}"
+          mkdir -p "${ROOT_DIR}/data" "${ROOT_DIR}/logs"
+          JAVA_BIN="${ROOT_DIR}/jre/bin/java"
+          if [[ ! -x "${JAVA_BIN}" ]]; then
+            JAVA_BIN="${ROOT_DIR}/jre/Contents/Home/bin/java"
+          fi
+          if [[ ! -x "${JAVA_BIN}" ]]; then
+            echo "ERROR: bundled java not found under ./jre" >&2
+            exit 1
+          fi
+          echo "Open: http://localhost:${PORT}/"
+          echo "Swagger UI: http://localhost:${PORT}/swagger-ui.html"
+          echo "H2 console: http://localhost:${PORT}/h2"
+          exec "${JAVA_BIN}" -jar "${ROOT_DIR}/api-alerting.jar" "--server.port=${PORT}"
+          EOF
+            chmod +x "${dir}/run.sh"
+          }
+
+          # run.bat uses bundled JRE first
+          write_run_bat() {
+            local dir="$1"
+            cat > "${dir}/run.bat" <<'EOF'
+          @echo off
+          setlocal
+          set PORT=%PORT%
+          if "%PORT%"=="" set PORT=8080
+          if exist "%~dp0jre\bin\java.exe" (
+            set JAVA_EXE=%~dp0jre\bin\java.exe
+          ) else (
+            echo ERROR: bundled java not found under .\jre
+            exit /b 1
+          )
+          if not exist "%~dp0data" mkdir "%~dp0data"
+          if not exist "%~dp0logs" mkdir "%~dp0logs"
+          echo Open: http://localhost:%PORT%/
+          echo Swagger UI: http://localhost:%PORT%/swagger-ui.html
+          echo H2 console: http://localhost:%PORT%/h2
+          "%JAVA_EXE%" -jar "%~dp0api-alerting.jar" "--server.port=%PORT%"
+          EOF
+          }
+
+          package_linux_x64() {
+            local name="api-alerting-linux-x64"
+            local dir="artifacts/${name}"
+            make_bundle_dir "${dir}"
+            write_run_sh "${dir}"
+
+            fetch_jre linux x64 tar.gz "artifacts/${name}-jre.tar.gz"
+            mkdir -p "${dir}/jre"
+            tar -xzf "artifacts/${name}-jre.tar.gz" -C "${dir}/jre" --strip-components=1
+
+            tar -czf "artifacts/${name}.tar.gz" -C "${dir}" .
+          }
+
+          package_macos_arm64() {
+            local name="api-alerting-macos-arm64"
+            local dir="artifacts/${name}"
+            make_bundle_dir "${dir}"
+            write_run_sh "${dir}"
+
+            fetch_jre mac aarch64 tar.gz "artifacts/${name}-jre.tar.gz"
+            mkdir -p "${dir}/jre"
+            tar -xzf "artifacts/${name}-jre.tar.gz" -C "${dir}/jre" --strip-components=1
+
+            tar -czf "artifacts/${name}.tar.gz" -C "${dir}" .
+          }
+
+          package_windows_x64() {
+            local name="api-alerting-windows-x64"
+            local dir="artifacts/${name}"
+            make_bundle_dir "${dir}"
+            write_run_bat "${dir}"
+
+            fetch_jre windows x64 zip "artifacts/${name}-jre.zip"
+            mkdir -p "${dir}/jre"
+            unzip -q "artifacts/${name}-jre.zip" -d "${dir}/jre"
+            # JRE zip contains a top-level directory; move contents into jre/
+            subdir=$(find "${dir}/jre" -maxdepth 1 -type d \( -name "jdk*" -o -name "jre*" \) | head -n 1 || true)
+            if [[ -n "${subdir}" ]]; then
+              tmp="${dir}/_jre_tmp"
+              mkdir -p "${tmp}"
+              mv "${subdir}"/* "${tmp}"/ || true
+              rm -rf "${dir}/jre"
+              mv "${tmp}" "${dir}/jre"
+            fi
+
+            (cd "${dir}" && zip -r "../${name}.zip" . >/dev/null)
+          }
+
+          package_macos_x64() {
+            local name="api-alerting-macos-x64"
+            local dir="artifacts/${name}"
+            make_bundle_dir "${dir}"
+            write_run_sh "${dir}"
+
+            fetch_jre mac x64 tar.gz "artifacts/${name}-jre.tar.gz"
+            mkdir -p "${dir}/jre"
+            tar -xzf "artifacts/${name}-jre.tar.gz" -C "${dir}/jre" --strip-components=1
+
+            tar -czf "artifacts/${name}.tar.gz" -C "${dir}" .
+          }
+
+          package_linux_x64
+          package_windows_x64
+          package_macos_x64
+          package_macos_arm64
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-alerting-bundles
+          path: |
+            artifacts/*.zip
+            artifacts/*.tar.gz
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: api-alerting-bundles
+          path: artifacts
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/*.zip
+            artifacts/*.tar.gz

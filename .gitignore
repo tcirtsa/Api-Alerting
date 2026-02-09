@@ -1,0 +1,56 @@
+# ===== OS / Editor =====
+.DS_Store
+Thumbs.db
+
+# Local-only helper scripts (keep out of public repo)
+*.ps1
+*.bat
+
+# IntelliJ / IDEA
+.idea/
+*.iml
+out/
+
+# VS Code
+.vscode/
+
+# ===== Logs / Runtime data =====
+logs/
+*.log
+
+data/
+*.mv.db
+*.trace.db
+
+# Private materials (keep out of public repo)
+doc/
+
+# ===== Java / Maven =====
+# Maven local repo (if you ever use it inside the project)
+.mvn/
+
+# Maven build output
+**/target/
+
+# ===== Node / Next.js / pnpm =====
+**/node_modules/
+
+# Next build output
+**/.next/
+**/out/
+
+# pnpm
+**/.pnpm-store/
+
+# ===== Project-local portable tools & dist artifacts =====
+.tools/
+
+dist/
+
+# ===== Misc =====
+*.zip
+*.tar.gz
+
+# If you use env files for local overrides
+.env
+.env.*

@@ -1,0 +1,77 @@
+server:
+  port: 8080
+
+spring:
+  datasource:
+    url: jdbc:h2:file:./data/api-alerting;AUTO_SERVER=TRUE
+    username: sa
+    password:
+    driver-class-name: org.h2.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+  h2:
+    console:
+      enabled: true
+      path: /h2
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+    enabled: true
+  api-docs:
+    path: /v3/api-docs
+  show-actuator: false
+
+logging:
+  level:
+    root: INFO
+    com.graduation.apialerting: DEBUG
+    org.springframework.web: INFO
+    org.hibernate: WARN
+  pattern:
+    console: "%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
+    file: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
+  file:
+    name: logs/api-alerting.log
+    max-size: 10MB
+    max-history: 30
+
+alert:
+  engine:
+    fixed-delay-ms: 60000
+
+synthetic:
+  monitor:
+    enabled: true
+    fixed-delay-ms: 60000
+    timeout-ms: 5000
+    allowed-methods:
+      - GET
+      - HEAD
+    body-methods:
+      - POST
+      - PUT
+      - PATCH
+    default-headers: {}
+    default-body: ""
+    skip-parameterized-routes: true
+    max-concurrency: 4
+    min-interval-ms: 0
+    parameter-sample-value: "1"
+    max-failures-to-return: 200
+
+ops:
+  api-event-retention:
+    enabled: true
+    keep-days: 7
+    fixed-delay-ms: 3600000
+    batch-size: 1000
+    max-delete-per-run: 20000
+    dry-run: false
+  api-event-rollup:
+    enabled: true
+    fixed-delay-ms: 60000
+    keep-days: 30
+    max-buckets-per-run: 120
