@@ -249,13 +249,7 @@ Invoke-RestMethod -Method Post \
 
 ---
 
-## 10. License
-
-建议你在上传 GitHub 前补一个许可证（例如 MIT / Apache-2.0）。如果你不确定选哪个，我可以按毕业设计常见开源实践给你推荐并生成 `LICENSE` 文件。
-
----
-
-## 11. 深入阅读
+## 10. 深入阅读
 
 - 后端配置：`backend/src/main/resources/application.yml`
 - CI 工作流：`.github/workflows/ci-build.yml`
